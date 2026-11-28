@@ -1,8 +1,10 @@
 // components/HomePage.ets
+import { formProvider, formBindingData } from '@kit.FormKit';
 import { router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import promptAction from '@ohos.promptAction';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { preferences } from '@kit.ArkData';
 import DatabaseHelper, { UserInfo, CommentData } from '../database/DatabaseHelper';
 import {
   fetchWeatherById,
@@ -20,7 +22,6 @@ const LOG_DOMAIN: number = 0x0001;
 const LOG_TAG: string = 'HomePage';
 
 const ALERT_TYPES: string[] = ['暴雨预警', '高温预警', '大风预警', '空气质量预警'];
-// ✅ 改为图片资源名称
 const ALERT_ICON_NAMES: string[] = ['rainy', 'hot', 'windy', 'air'];
 
 @Component
@@ -30,10 +31,8 @@ export struct HomePage {
   @StorageLink('currentCity') currentCity: string = '广州';
   @StorageLink('currentCityId') currentCityId: string = '';
 
-  // ✅ 新增：主题属性
   @StorageProp('themeMode') themeMode: string = 'light';
 
-  // ✅ 新增：辅助方法
   private getBgColor(): string {
     return this.themeMode === 'dark' ? '#ff3475cf' : '#F5F5F5';
   }
@@ -58,11 +57,10 @@ export struct HomePage {
     return this.themeMode === 'dark' ? '#AAAAAA' : '#666666';
   }
 
-
   // 天气数据
   @State temperature: string = '--°C';
   @State weatherDesc: string = '加载中...';
-  @State weatherIconCode: string = '100';  // ✅ 存储图标代码
+  @State weatherIconCode: string = '100';
   @State humidity: string = '--%';
   @State windSpeed: string = '-- km/h';
   @State pressure: string = '-- hPa';
@@ -147,7 +145,6 @@ export struct HomePage {
         hilog.info(LOG_DOMAIN, LOG_TAG, '✅ now 对象: %{public}s', JSON.stringify(weather));
         this.temperature = `${weather.temp}°C`;
         this.weatherDesc = weather.text;
-        // ✅ 存储图标代码，不再存储 Emoji
         this.weatherIconCode = weather.icon;
         this.humidity = `${weather.humidity}%`;
         this.windSpeed = `${weather.windSpeed} km/h`;
@@ -156,6 +153,9 @@ export struct HomePage {
           this.temperature, this.humidity, this.windSpeed, this.pressure);
         await this.checkFavoriteStatus();
         this.refreshFlag = !this.refreshFlag;
+
+        // 👇 ✅ 核心新增：主动推送给卡片，并写入本地缓存
+        this.syncDataToCardAndCache(weather);
       } else {
         this.temperature = '--°C';
         this.weatherDesc = '获取失败';
@@ -166,6 +166,50 @@ export struct HomePage {
       this.weatherDesc = '加载失败';
     } finally {
       this.isLoading = false;
+    }
+  }
+
+  // 将数据同步给桌面卡片并缓存到本地
+  async syncDataToCardAndCache(weather: WeatherNow): Promise<void> {
+    const now = new Date();
+    const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+
+    const cardData: Record<string, string> = {
+      'city': this.currentCity,
+      'temp': weather.temp,
+      'condition': weather.text,
+      'aqi': `湿度 ${weather.humidity}%`,
+      'updateTime': timeStr
+    };
+
+    // 1. 写入 Preferences 缓存，供卡片下次自己刷新时秒开使用
+    try {
+      const context = getContext(this) as common.UIAbilityContext;
+      const pref = await preferences.getPreferences(context, 'weather_pref');
+      await pref.put('cache_weather', JSON.stringify(cardData));
+      await pref.flush();
+    } catch (e) {
+      hilog.error(LOG_DOMAIN, LOG_TAG, '写入卡片缓存失败');
+    }
+
+    // 2. ✅ 核心修改：从 Preferences 读取已保存的 formId 列表，进行推送
+    try {
+      const context = getContext(this) as common.UIAbilityContext;
+      const pref = await preferences.getPreferences(context, 'weather_pref');
+      const idsStr = await pref.get('form_ids', '[]') as string;
+      const formIds: string[] = JSON.parse(idsStr);
+
+      if (formIds.length > 0) {
+        const bindingData = formBindingData.createFormBindingData(cardData);
+        for (const formId of formIds) {
+          await formProvider.updateForm(formId, bindingData);
+        }
+        hilog.info(LOG_DOMAIN, LOG_TAG, '✅ 已向 %{public}d 个卡片推送数据', formIds.length);
+      } else {
+        hilog.info(LOG_DOMAIN, LOG_TAG, '当前没有已添加的卡片');
+      }
+    } catch (error) {
+      hilog.error(LOG_DOMAIN, LOG_TAG, '推送到卡片失败: %{public}s', JSON.stringify(error));
     }
   }
 
@@ -271,10 +315,9 @@ export struct HomePage {
     }
   }
 
-  // 模拟预报数据（✅ 使用图标代码）
+  // 模拟预报数据
   getMockForecast(): DailyForecast[] {
     const now: Date = new Date();
-    // ✅ 使用图标代码（与和风API保持一致）
     const iconCodes: string[] = ['100', '104', '300', '305', '100', '104', '104'];
     const texts: string[] = ['晴', '多云', '小雨', '阴', '晴', '多云', '阴'];
     const result: DailyForecast[] = [];
@@ -286,7 +329,7 @@ export struct HomePage {
         tempMax: `${Math.floor(Math.random() * 8) + 25}`,
         tempMin: `${Math.floor(Math.random() * 8) + 18}`,
         textDay: texts[i % texts.length],
-        iconDay: iconCodes[i % iconCodes.length]  // ✅ 使用代码
+        iconDay: iconCodes[i % iconCodes.length]
       };
       result.push(item);
     }
@@ -299,11 +342,9 @@ export struct HomePage {
       const context = getContext(this) as common.UIAbilityContext;
       const db = DatabaseHelper.getInstance(context);
 
-      // ✅ 检查数据库是否已初始化
       if (!db.isReady()) {
         hilog.warn(LOG_DOMAIN, LOG_TAG, '数据库未就绪，等待中... 重试次数: %{public}d', retryCount);
         if (retryCount < 10) {
-          // 等待 150ms 后重试
           await this.delay(150);
           return this.loadComments(retryCount + 1);
         } else {
@@ -389,6 +430,18 @@ export struct HomePage {
     this.isSearching = false;
     this.searchKeyword = '';
     this.searchResults = [];
+
+    // ✅ 核心新增：将新城市同步到 Preferences，供桌面卡片读取
+    const context = getContext(this) as common.UIAbilityContext;
+    preferences.getPreferences(context, 'weather_pref').then((pref) => {
+      pref.put('last_city', city.name).then(() => {
+        pref.flush(); // 必须 flush 才能真正写入磁盘
+        hilog.info(LOG_DOMAIN, LOG_TAG, '✅ 已将城市同步到桌面卡片: %{public}s', city.name);
+      });
+    }).catch((err: Error) => {
+      hilog.error(LOG_DOMAIN, LOG_TAG, '同步城市到卡片失败: %{public}s', JSON.stringify(err));
+    });
+
     this.loadWeather();
     this.loadSubscriptionStatus();
     this.loadForecast();
@@ -451,13 +504,11 @@ export struct HomePage {
       });
       for (const type of toAdd) {
         await db.addSubscription(this.userInfo.account, this.currentCity, type);
-        // ✅ 添加日志
         hilog.info(LOG_DOMAIN, LOG_TAG, '添加订阅: %{public}s - %{public}s', this.currentCity, type);
       }
       this.subscribedTypes = toAdd;
       this.showDialog = false;
 
-      // ✅ 验证：立即查询确认
       const verify = await db.getSubscriptions(this.userInfo.account);
       hilog.info(LOG_DOMAIN, LOG_TAG, '订阅验证: 共 %{public}d 条', verify.length);
 
@@ -548,7 +599,6 @@ export struct HomePage {
       }
       .width('100%')
       .padding({ top: 10, bottom: 16 })
-      // .backgroundColor(this.getWeatherBgColor())
       .onClick(() => {
         this.loadWeather();
         this.loadForecast();
@@ -593,7 +643,7 @@ export struct HomePage {
             }
             .width('90%')
             .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-            .backgroundColor('transparent')  // ✅ 透明背景
+            .backgroundColor('transparent')
             .borderRadius(20)
             .onClick(() => { this.openDialog(); })
           } else {
@@ -641,7 +691,7 @@ export struct HomePage {
         .margin({ top: 12 })
       }
       .layoutWeight(1)
-      .backgroundColor('transparent')  // ✅ 透明背景
+      .backgroundColor('transparent')
 
       // 搜索覆盖层
       if (this.isSearching) {
@@ -654,10 +704,9 @@ export struct HomePage {
     }
     .width('100%')
     .height('100%')
-    // .backgroundColor(this.getBgColor())
     .linearGradient(
       this.themeMode === 'dark'
-        ? {  // 深色模式渐变
+        ? {
         angle: 135,
         colors: [
           ['#0F0F1A', 0.0],
@@ -665,7 +714,7 @@ export struct HomePage {
           ['#252540', 1.0]
         ]
       }
-        : {  // 浅色模式渐变（参考图风格）
+        : {
         angle: 135,
         colors: [
           ['#E8F0FE', 0.0],
@@ -677,13 +726,11 @@ export struct HomePage {
     )
   }
 
-  // ---------- 7天预报卡片（带折叠功能） ----------
+  // ---------- 7天预报卡片 ----------
   @Builder
   ForecastCard() {
     Column() {
-      // 标题行
       Row() {
-        // ✅ 日历图标 + 文字
         Row() {
           Image(getIconResource('calendar'))
             .width(22)
@@ -703,7 +750,6 @@ export struct HomePage {
             Text(`${this.forecast.length}天`)
               .fontSize(14)
               .fontColor('#999')
-            // ✅ 使用图片箭头
             Image(this.isForecastExpanded ? getIconResource('ic_shrink') : getIconResource('ic_spread'))
               .width(16)
               .height(16)
@@ -719,7 +765,6 @@ export struct HomePage {
 
       if (this.isForecastLoading) {
         Column() {
-          // ✅ 加载中图标
           Image(getIconResource('loading'))
             .width(32)
             .height(32)
@@ -736,7 +781,6 @@ export struct HomePage {
                 Text(index === 0 ? '今天' : this.formatDateDisplay(day.date))
                   .fontSize(15)
                   .width(50)
-                // ✅ 预报天气图标 - 使用图片
                 Image(getWeatherIconResource(day.iconDay || '100'))
                   .width(28)
                   .height(28)
@@ -771,7 +815,6 @@ export struct HomePage {
     }
     .width('100%')
     .padding(16)
-    // .backgroundColor('#FFFFFF')
     .borderRadius(12)
     .backgroundColor(
       this.themeMode === 'dark'
@@ -798,7 +841,6 @@ export struct HomePage {
   CommentCard() {
     Column() {
       Row() {
-        // ✅ 评论图标 + 文字
         Row() {
           Image(getIconResource('comment'))
             .width(22)
@@ -820,7 +862,6 @@ export struct HomePage {
 
       if (this.comments.length === 0) {
         Column() {
-          // ✅ 写评论图标
           Image(getIconResource('write'))
             .width(36)
             .height(36)
@@ -1042,7 +1083,6 @@ export struct HomePage {
         Column({ space: 8 }) {
           ForEach(ALERT_TYPES, (type: string, index: number) => {
             Row() {
-              // ✅ 使用图片替代 Emoji
               Image(getIconResource(ALERT_ICON_NAMES[index]))
                 .width(24)
                 .height(24)

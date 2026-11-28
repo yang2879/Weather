@@ -7,9 +7,10 @@ const LOG_DOMAIN: number = 0x0001;
 const LOG_TAG: string = 'WeatherService';
 
 // ---------- 配置 ----------
-const BASE_URL: string = 'https://n863yy7tp7.re.qweatherapi.com/v7';
-const GEO_URL: string = 'https://n863yy7tp7.re.qweatherapi.com/geo/v2';
-const API_KEY: string = 'cbe54079439f47259c7cbd0c25c8813c';
+const BASE_URL: string = 'YOUR_API';
+const GEO_URL: string = 'YOUR_API';
+const API_KEY: string = 'YOUR_API_KEY';
+git add .
 
 // ---------- 对外类型定义 ----------
 export interface WeatherNow {

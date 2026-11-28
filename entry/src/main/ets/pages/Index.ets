@@ -1,4 +1,3 @@
-// pages/Index.ets（底部导航容器）
 import { HomePage } from '../components/HomePage';
 import { ProfilePage } from '../components/ProfilePage';
 import { FavoritePage } from '../components/FavoritePage';
@@ -8,7 +7,6 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { getIconResource } from '../utils/IconUtils';
 import { preferences } from '@kit.ArkData';
 
-// ---------- hilog 配置 ----------
 const LOG_DOMAIN: number = 0x0001;
 const LOG_TAG: string = 'WeatherDB';
 
@@ -19,7 +17,6 @@ struct Index {
   @StorageLink('currentTabIndex') currentTabIndex: number = 0;
   @StorageProp('themeMode') themeMode: string = 'light';
 
-  // TabBar 构建器
   @Builder
   TabBarBuilder(label: string, icon: Resource, selectedIcon: Resource, isSelected: boolean) {
     Column() {
@@ -45,19 +42,19 @@ struct Index {
     try {
       const context = getContext(this) as common.UIAbilityContext;
 
-      // 1. 获取 DatabaseHelper 实例（触发初始化）
       const db = DatabaseHelper.getInstance(context);
       hilog.info(LOG_DOMAIN, LOG_TAG, '等待数据库初始化...');
 
-      // 2. ✅ 等待数据库初始化完成
       await db.waitForReady();
       hilog.info(LOG_DOMAIN, LOG_TAG, '✅ 数据库初始化完成');
 
-      // 3. 恢复登录状态
       await this.restoreLoginState();
 
-      // 4. 设置默认城市
-      AppStorage.setOrCreate('currentCity', '广州');
+      // ✅ 核心修改点：从 Preferences 同步最新城市，实现 App 和卡片互通
+      const weatherPref = await preferences.getPreferences(context, 'weather_pref');
+      const savedCity = await weatherPref.get('last_city', '广州') as string;
+
+      AppStorage.setOrCreate('currentCity', savedCity);
       AppStorage.setOrCreate('currentCityId', '');
 
     } catch (error) {
@@ -70,12 +67,10 @@ struct Index {
       const context = getContext(this) as common.UIAbilityContext;
       const prefs = await preferences.getPreferences(context, 'user_prefs');
 
-      // ✅ 关键：使用 as string 和 as boolean 类型断言
       const isLoggedIn = await prefs.get('isLoggedIn', false) as boolean;
       const userInfoStr = await prefs.get('userInfo', '') as string;
 
       if (isLoggedIn && userInfoStr) {
-        // ✅ 现在 userInfoStr 是 string 类型，可以安全传入 JSON.parse
         const userInfo = JSON.parse(userInfoStr) as UserInfo;
         AppStorage.setOrCreate('isLoggedIn', true);
         AppStorage.setOrCreate('userInfo', userInfo);
@@ -98,7 +93,6 @@ struct Index {
 
   build() {
     Column() {
-      // 顶部标题栏 - 透明
       Row() {
         Text('知天气')
           .fontSize(24)
@@ -116,7 +110,6 @@ struct Index {
       .height(56)
       .backgroundColor('transparent')
 
-      // 底部导航 Tabs
       Tabs({ index: this.currentTabIndex }) {
         TabContent() {
           HomePage()
@@ -148,7 +141,6 @@ struct Index {
         this.currentTabIndex = index;
       })
       .layoutWeight(1)
-      // ✅ 关键：导航栏毛玻璃效果
       .backgroundColor('transparent')
       .barBackgroundColor(
         this.themeMode === 'dark'
